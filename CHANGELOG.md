@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+* Accept the WP All Export term header variants
+  `Term ID`, `Term Name`, `Term Slug`, `Taxonomy`,
+  `Count`, `Parent ID`, `Parent Slug`, `Description`,
+  and `Created Date` as aliases for the canonical
+  `term_id`, `name`, `slug`, `taxonomy`, `count`,
+  `parent_id`, `parent_slug`, `description`, and
+  `created_date` headers. Matching is case-insensitive
+  after trimming, and the canonical lowercase names
+  keep working, so a raw WP All Export works without
+  renaming the header row.
+
 ## 1.0.0 - 2026-12-10
 
 Initial release.
