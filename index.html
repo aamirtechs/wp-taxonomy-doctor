@@ -1,0 +1,1407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WordPress Taxonomy Doctor - AamirTechs</title>
+<style>
+:root{--navy:#0b1f3a;--gold:#d4a72c;--bg:#f6f8fb;--ink:#1c2733;--muted:#5b6b7c;--line:#d9e1ea}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--navy);color:#fff;padding:28px 20px;border-bottom:4px solid var(--gold)}
+header .wrap{max-width:880px;margin:0 auto}
+header h1{margin:0 0 6px;font-size:1.6rem}
+header p{margin:0;color:#c8d4e4}
+main{max-width:880px;margin:24px auto;padding:0 20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px;box-shadow:0 1px 3px rgba(11,31,58,.08)}
+label{display:block;font-weight:600;margin:14px 0 6px}
+.card>label:first-child{margin-top:0}
+textarea{width:100%;min-height:180px;padding:10px;border:1px solid var(--line);border-radius:8px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85rem}
+textarea.small{min-height:110px}
+input[type=text],input[type=number],select{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:.95rem;width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:4px}
+.grid label{margin:0 0 6px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+button{background:var(--navy);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:.95rem;cursor:pointer}
+button.alt{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+button.gold{background:var(--gold);color:#0b1f3a;font-weight:600}
+pre{background:#0b1f3a;color:#eef3f9;border-radius:8px;padding:16px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;min-height:60px;font-size:.85rem}
+footer{max-width:880px;margin:0 auto 32px;padding:0 20px;color:var(--muted);font-size:.9rem}
+footer a{color:var(--navy)}
+.hint{color:var(--muted);font-size:.85rem;margin-top:6px;font-weight:400}
+.check{display:flex;align-items:center;gap:8px;font-weight:400;margin:0}
+.check input{width:auto}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>WordPress Taxonomy Doctor</h1><p>Audit a WordPress terms CSV export for duplicate slugs, near-duplicate names, empty terms, orphaned children, parent cycles, and Uncategorized still in use.</p></div></header>
+<main><div class="card">
+<label for="file">Input CSV file</label>
+<input type="file" id="file" accept=".csv,text/csv">
+<label for="input">Or paste the WordPress terms export CSV</label>
+<textarea id="input" spellcheck="false" placeholder="Paste a WordPress terms export CSV here, or load the sample."></textarea>
+<label for="posts-file">Posts file <span class="hint">(--posts, optional)</span></label>
+<input type="file" id="posts-file" accept=".csv,text/csv">
+<label for="posts-input">Or paste the posts CSV <span class="hint">(post_id, post_title, categories, tags; leave empty to skip the post checks)</span></label>
+<textarea id="posts-input" class="small" spellcheck="false" placeholder="post_id,post_title,categories,tags"></textarea>
+<label>Options</label>
+<div class="grid">
+<div><label for="opt-asof">As of date <span class="hint">(--as-of, blank means today)</span></label><input type="text" id="opt-asof" value="2026-12-10" placeholder="2026-12-10"></div>
+<div><label for="opt-format">Output <span class="hint">(--json)</span></label><select id="opt-format"><option value="text">Text</option><option value="json">JSON</option></select></div>
+<div><label for="opt-taxonomy">Taxonomy <span class="hint">(--taxonomy, blank means all)</span></label><input type="text" id="opt-taxonomy" value="" placeholder="post_tag"></div>
+<div><label for="opt-max-tags">Max tags <span class="hint">(--max-tags)</span></label><input type="number" id="opt-max-tags" step="1" value="10"></div>
+<div><label for="opt-max-categories">Max categories <span class="hint">(--max-categories)</span></label><input type="number" id="opt-max-categories" step="1" value="3"></div>
+<div><label for="opt-max-depth">Max depth <span class="hint">(--max-depth)</span></label><input type="number" id="opt-max-depth" step="1" value="3"></div>
+<div><label class="check"><input type="checkbox" id="opt-strict"> Strict <span class="hint">(--strict)</span></label></div>
+<div><label class="check"><input type="checkbox" id="opt-empty-error"> Empty terms are errors <span class="hint">(--empty-error)</span></label></div>
+<div><label class="check"><input type="checkbox" id="opt-require-descriptions"> Require descriptions <span class="hint">(--require-descriptions)</span></label></div>
+<div><label class="check"><input type="checkbox" id="opt-no-merge-suggest"> Hide merge groups <span class="hint">(--no-merge-suggest)</span></label></div>
+</div>
+<div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
+<label for="out">Report</label>
+<pre id="out">Your report will appear here.</pre>
+</div></main>
+<footer>
+<p>Built by AamirTechs. <a href="https://aamirtechs.github.io/">All tools</a> | <a href="https://github.com/aamirtechs/wp-taxonomy-doctor">Source</a></p>
+<p>Privacy: this tool runs 100% in your browser, nothing is uploaded.</p>
+</footer>
+<script id="core">
+// Shared helpers mirroring CPython semantics: str.strip, repr,
+// csv module parsing, datetime.fromisoformat plus the CLI
+// strptime formats, and json.dumps with indent=2. Timestamps
+// are {micro, y, mo, d, h, mi}: BigInt microseconds since the
+// epoch (the UTC instant) plus the wall-clock fields as
+// written, which is what strftime in the CLI reports.
+var PY_WS_CLASS = "\\t\\n\\v\\f\\r \\x1c-\\x1f\\x85\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
+var PY_STRIP_RE = new RegExp("^[" + PY_WS_CLASS + "]+|[" + PY_WS_CLASS + "]+$", "g");
+function pyStrip(s) { return String(s).replace(PY_STRIP_RE, ""); }
+function cpLen(s) { return Array.from(String(s)).length; }
+function padRightCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s += " "; n++; }
+  return s;
+}
+function padLeftCp(s, w) {
+  s = String(s);
+  var n = cpLen(s);
+  while (n < w) { s = " " + s; n++; }
+  return s;
+}
+function truncCp(s, n) { return Array.from(String(s)).slice(0, n).join(""); }
+function cmpPyStr(a, b) {
+  var aa = Array.from(String(a)), bb = Array.from(String(b));
+  var n = Math.min(aa.length, bb.length);
+  for (var i = 0; i < n; i++) {
+    var ca = aa[i].codePointAt(0), cb = bb[i].codePointAt(0);
+    if (ca !== cb) return ca < cb ? -1 : 1;
+  }
+  if (aa.length === bb.length) return 0;
+  return aa.length < bb.length ? -1 : 1;
+}
+var NON_PRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Zs}]/u;
+function pyIsPrintable(ch, cp) {
+  if (cp === 0x20) return true;
+  return !NON_PRINTABLE_RE.test(ch);
+}
+function hexPad(cp, w) {
+  var h = cp.toString(16);
+  while (h.length < w) h = "0" + h;
+  return h;
+}
+function pyRepr(s) {
+  // Mirrors CPython repr() of a str.
+  s = String(s);
+  var quote = "'";
+  if (s.indexOf("'") >= 0 && s.indexOf('"') < 0) quote = '"';
+  var out = quote;
+  for (const ch of s) {
+    var cp = ch.codePointAt(0);
+    if (ch === quote || ch === "\\") out += "\\" + ch;
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (pyIsPrintable(ch, cp)) out += ch;
+    else if (cp < 0x100) out += "\\x" + hexPad(cp, 2);
+    else if (cp < 0x10000) out += "\\u" + hexPad(cp, 4);
+    else out += "\\U" + hexPad(cp, 8);
+  }
+  return out + quote;
+}
+// CSV parsing with CPython csv module semantics (lenient quoting, CR, LF or
+// CRLF row endings, quotes only special at the start of a field). A line
+// with no characters at all yields a zero-field row, like the csv module.
+function parseCsvRows(text) {
+  text = String(text).replace(/^\uFEFF/, "");
+  var rows = [], row = [], field = "";
+  var state = 0; // 0 = start of field, 1 = in field, 2 = in quoted field, 3 = quote seen in quoted field
+  var skipLF = false, touched = false;
+  function endField() { row.push(field); field = ""; }
+  function endRow() {
+    if (!touched && row.length === 0 && field === "") rows.push([]);
+    else { endField(); rows.push(row); }
+    row = []; touched = false;
+  }
+  for (var i = 0; i < text.length; i++) {
+    var ch = text[i];
+    if (skipLF) { skipLF = false; if (ch === "\n") continue; }
+    if (state === 2) {
+      if (ch === '"') state = 3;
+      else field += ch;
+      continue;
+    }
+    if (state === 3) {
+      if (ch === '"') { field += '"'; state = 2; continue; }
+      state = 1;
+    }
+    if (ch === ",") { endField(); state = 0; touched = true; continue; }
+    if (ch === "\r" || ch === "\n") {
+      endRow(); state = 0;
+      if (ch === "\r") skipLF = true;
+      continue;
+    }
+    if (state === 0 && ch === '"') { state = 2; touched = true; continue; }
+    field += ch; state = 1; touched = true;
+  }
+  if (state !== 0 || row.length > 0 || field !== "") endRow();
+  return rows;
+}
+function isLeap(y) { return (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0; }
+var MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+function validDate(y, mo, d) {
+  if (y < 1 || y > 9999 || mo < 1 || mo > 12 || d < 1) return false;
+  var dim = MONTH_DAYS[mo - 1] + (mo === 2 && isLeap(y) ? 1 : 0);
+  return d <= dim;
+}
+function daysFromCivil(y, m, d) {
+  var yy = m <= 2 ? y - 1 : y;
+  var era = Math.floor(yy / 400);
+  var yoe = yy - era * 400;
+  var mp = (m + 9) % 12;
+  var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+function civilFromDays(z) {
+  z += 719468;
+  var era = Math.floor(z / 146097);
+  var doe = z - era * 146097;
+  var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  var y = yoe + era * 400;
+  var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  var mp = Math.floor((5 * doy + 2) / 153);
+  var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  var mo = mp < 10 ? mp + 3 : mp - 9;
+  return { y: mo <= 2 ? y + 1 : y, mo: mo, d: d };
+}
+function isoWeek1Monday(y) {
+  var jan4 = daysFromCivil(y, 1, 4);
+  var dow = (((jan4 + 3) % 7) + 7) % 7; // Monday = 0; epoch day 0 was a Thursday
+  return jan4 - dow;
+}
+function isoWeeksInYear(y) {
+  var jan1 = daysFromCivil(y, 1, 1);
+  var dow = (((jan1 + 3) % 7) + 7) % 7;
+  return (dow === 3 || (dow === 2 && isLeap(y))) ? 53 : 52;
+}
+function makeTs(y, mo, d, h, mi, s, micro, offsetSec) {
+  var epochSec = daysFromCivil(y, mo, d) * 86400 + h * 3600 + mi * 60 + s - (offsetSec || 0);
+  return { micro: BigInt(epochSec) * 1000000n + BigInt(micro), y: y, mo: mo, d: d, h: h, mi: mi };
+}
+function floorDivBig(a, b) {
+  var q = a / b;
+  if (a % b !== 0n && a < 0n) q -= 1n;
+  return q;
+}
+function daysBetween(asOf, ts) {
+  // (as_of - ts).days: timedelta days, floored.
+  return Number(floorDivBig(asOf.micro - ts.micro, 86400000000n));
+}
+function nowTs() {
+  var micro = BigInt(Date.now()) * 1000n;
+  var totalSec = floorDivBig(micro, 1000000n);
+  var days = floorDivBig(totalSec, 86400n);
+  var rem = totalSec - days * 86400n;
+  var c = civilFromDays(Number(days));
+  return { micro: micro, y: c.y, mo: c.mo, d: c.d, h: Number(rem / 3600n), mi: Number((rem % 3600n) / 60n) };
+}
+function p2(n) { return (n < 10 ? "0" : "") + n; }
+function fmtDate(ts) { return ts.y + "-" + p2(ts.mo) + "-" + p2(ts.d); }
+function fmtDateTime(ts) { return fmtDate(ts) + " " + p2(ts.h) + ":" + p2(ts.mi); }
+function parseIsoOffset(off) {
+  if (off === "") return 0;
+  var om = /^([+-])(\d{2})(?::?(\d{2}))?(?::?(\d{2}))?$/.exec(off);
+  if (!om) return null;
+  var oh = +om[2], omi = om[3] === undefined ? 0 : +om[3], osec = om[4] === undefined ? 0 : +om[4];
+  if (oh > 23 || omi > 59 || osec > 59) return null;
+  return (om[1] === "-" ? -1 : 1) * (oh * 3600 + omi * 60 + osec);
+}
+function parseIsoTime(t) {
+  var m = /^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?(?:[.,](\d+))?(.*)$/.exec(t);
+  if (!m) return null;
+  var h = +m[1];
+  var mi = m[2] === undefined ? null : +m[2];
+  var sec = m[3] === undefined ? null : +m[3];
+  var micro = m[4] === undefined ? 0 : parseInt((m[4] + "000000").slice(0, 6), 10);
+  var rest = m[5];
+  if (mi === null && sec === null && m[4] === undefined && rest !== "" &&
+      !/^[+-]/.test(rest) && rest !== "Z" && rest !== "z") {
+    // Basic-format time: HH, HHMM or HHMMSS, then fraction or offset.
+    var bm = /^(\d{2})(\d{2})?(\d{2})?(?:[.,](\d+))?(.*)$/.exec(t);
+    if (!bm) return null;
+    h = +bm[1];
+    mi = bm[2] === undefined ? 0 : +bm[2];
+    sec = bm[3] === undefined ? 0 : +bm[3];
+    micro = bm[4] === undefined ? 0 : parseInt((bm[4] + "000000").slice(0, 6), 10);
+    rest = bm[5];
+  }
+  if (mi === null) mi = 0;
+  if (sec === null) sec = 0;
+  var offsetSec = parseIsoOffset(rest);
+  if (offsetSec === null) return null;
+  if (h > 23 || mi > 59 || sec > 59) return null;
+  return { h: h, mi: mi, s: sec, micro: micro, offsetSec: offsetSec };
+}
+function isoParse(s) {
+  // Mirrors datetime.fromisoformat on Python 3.11 and newer.
+  var m, y, mo, d, rest;
+  if ((m = /^(\d{4})-W(\d{2})-(\d)/.exec(s))) {
+    var wy = +m[1], wk = +m[2], wd = +m[3];
+    if (wk < 1 || wk > isoWeeksInYear(wy) || wd < 1 || wd > 7) return null;
+    var c = civilFromDays(isoWeek1Monday(wy) + (wk - 1) * 7 + (wd - 1));
+    y = c.y; mo = c.mo; d = c.d;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else if ((m = /^(\d{4})(\d{2})(\d{2})/.exec(s))) {
+    y = +m[1]; mo = +m[2]; d = +m[3];
+    if (!validDate(y, mo, d)) return null;
+    rest = s.slice(m[0].length);
+  } else return null;
+  if (rest === "") return makeTs(y, mo, d, 0, 0, 0, 0, 0);
+  var tm = parseIsoTime(rest.slice(1));
+  if (!tm) return null;
+  return makeTs(y, mo, d, tm.h, tm.mi, tm.s, tm.micro, tm.offsetSec);
+}
+var STRPTIME = [
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})T(\d{1,2}):(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hms" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hms" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{1,2})$/, kind: "ymd", time: "hm" },
+  { re: /^(\d{4})-(\d{1,2})-(\d{1,2})$/, kind: "ymd", time: "" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})$/, kind: "dmy", time: "hm" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})$/, kind: "mdy", time: "hm" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "dmy", time: "" },
+  { re: /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, kind: "mdy", time: "" }
+];
+function tryStrptime(t, spec) {
+  var m = spec.re.exec(t);
+  if (!m) return null;
+  var y, mo, d, h = 0, mi = 0, s = 0;
+  if (spec.kind === "ymd") { y = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if (spec.kind === "dmy") { d = +m[1]; mo = +m[2]; y = +m[3]; }
+  else { mo = +m[1]; d = +m[2]; y = +m[3]; }
+  if (spec.time === "hms") { h = +m[4]; mi = +m[5]; s = +m[6]; }
+  else if (spec.time === "hm") { h = +m[4]; mi = +m[5]; }
+  if (!validDate(y, mo, d)) return null;
+  if (h > 23 || mi > 59 || s > 59) return null;
+  return makeTs(y, mo, d, h, mi, s, 0, 0);
+}
+function parseTimestamp(text) {
+  if (text === null || text === undefined) return null;
+  var t = pyStrip(String(text));
+  if (!t) return null;
+  var cand = t;
+  if (/[Zz]$/.test(cand)) cand = cand.slice(0, -1) + "+00:00";
+  var parsed = isoParse(cand);
+  if (parsed) return parsed;
+  for (var i = 0; i < STRPTIME.length; i++) {
+    parsed = tryStrptime(cand, STRPTIME[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+function parseCount(text) {
+  // Returns {value: BigInt or null, valid: bool}, mirroring parse_count.
+  if (text === null || text === undefined) return { value: null, valid: true };
+  var t = pyStrip(String(text)).split(",").join("");
+  if (t === "") return { value: null, valid: true };
+  var m = /^([+-]?)([0-9](?:_?[0-9])*)$/.exec(t);
+  if (!m) return { value: null, valid: false };
+  var v = BigInt(m[2].replace(/_/g, ""));
+  if (m[1] === "-") v = -v;
+  if (v < 0n) return { value: null, valid: false };
+  return { value: v, valid: true };
+}
+function parseSemicolonList(text) {
+  if (text === null || text === undefined) return [];
+  return String(text).split(";").map(function (item) { return pyStrip(item); })
+    .filter(function (item) { return item !== ""; });
+}
+// Pure logic port of wp_taxonomy_doctor.py. No DOM access in this
+// block. Term ids and counts are BigInts.
+function pyIntBig(text) {
+  var t = pyStrip(String(text));
+  var m = /^([+-]?)([0-9](?:_?[0-9])*)$/.exec(t);
+  if (!m) return null;
+  var v = BigInt(m[2].replace(/_/g, ""));
+  return m[1] === "-" ? -v : v;
+}
+function cmpBig(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+var FIXES = {
+  "taxonomy.duplicate-slug": "Keep one term per slug in each taxonomy and merge the rest into it.",
+  "taxonomy.slug-collision": "Give the term a different slug in one taxonomy, or move the posts to one of them.",
+  "taxonomy.near-duplicate": "Merge the group into the canonical term and delete the duplicates.",
+  "taxonomy.category-tag-collision": "Use the name as a category or a tag, not both, and merge the posts onto one.",
+  "taxonomy.empty-term": "Delete the term, or assign it to posts that need it.",
+  "taxonomy.single-post-term": "Check whether the term earns its place, or merge it into a broader term.",
+  "taxonomy.uncategorized-used": "Assign the posts a real category and leave Uncategorized empty.",
+  "taxonomy.orphan-child": "Point the term at a parent that exists, or make it top-level.",
+  "taxonomy.self-parent": "Clear the parent, or point the term at a real parent.",
+  "taxonomy.parent-cycle": "Break the cycle by clearing one parent link in the loop.",
+  "taxonomy.invalid-slug": "Rewrite the slug with lowercase letters, digits, and hyphens only.",
+  "taxonomy.whitespace-name": "Trim the leading and trailing spaces from the name.",
+  "taxonomy.deep-hierarchy": "Flatten the tree, or merge a level into its parent.",
+  "taxonomy.missing-description": "Write a short description for the category.",
+  "taxonomy.over-tagged-post": "Remove tags from the post until it is under the limit.",
+  "taxonomy.over-categorized-post": "Remove categories from the post until it is under the limit.",
+  "taxonomy.uncategorized-only-post": "Assign the post a real category.",
+  "taxonomy.reserved-slug": "Rename the term so it does not reuse the default category slug.",
+  "taxonomy.missing-count": "Re-export with a count for every term.",
+  "taxonomy.missing-taxonomy": "Fill in the taxonomy for the term.",
+  "taxonomy.invalid-taxonomy": "Rewrite the taxonomy with lowercase letters, digits, underscores, and hyphens only.",
+  "taxonomy.malformed-row": "Fix the row so it has the same number of fields as the header.",
+  "taxonomy.invalid-parent-id": "Give the term a whole-number parent id, or leave it blank for top-level.",
+  "taxonomy.invalid-term-id": "Give the row a whole-number term id.",
+  "taxonomy.missing-name": "Give the row a term name.",
+  "taxonomy.duplicate-term-id": "Keep one row per term id and remove the extra row.",
+  "taxonomy.malformed-post-row": "Fix the post row so it has the same number of fields as the header.",
+  "taxonomy.invalid-post-id": "Give the post row a whole-number post id."
+};
+function Finding(subject, rule, severity, message, termId) {
+  return {
+    subject: subject, rule: rule, severity: severity, message: message,
+    term_id: termId === undefined ? null : termId
+  };
+}
+function truncate(text, width) {
+  text = String(text);
+  if (cpLen(text) <= width) return text;
+  return truncCp(text, width - 3) + "...";
+}
+var PY_WS_RUN_RE = new RegExp("[" + PY_WS_CLASS + "]+", "g");
+function normalizeName(name) {
+  var key = pyStrip(String(name)).toLowerCase();
+  key = key.replace(/[-_]+/g, " ");
+  key = pyStrip(key.replace(PY_WS_RUN_RE, " "));
+  var words = key.split(" ").map(function (word) {
+    var chars = Array.from(word);
+    if (chars.length > 1 && word.endsWith("s") && !word.endsWith("ss")) {
+      word = chars.slice(0, chars.length - 1).join("");
+    }
+    return word;
+  });
+  return words.join(" ");
+}
+function isValidSlug(slug) {
+  return /^[a-z0-9-]+$/.test(slug);
+}
+function parseCount(text, lineNumber) {
+  var value = pyIntBig(text);
+  if (value === null) {
+    throw new Error("row " + lineNumber + " has a count of " + pyRepr(text) +
+      ", which is not a whole number");
+  }
+  if (value < 0n) {
+    throw new Error("row " + lineNumber + " has a negative count of " + value.toString());
+  }
+  return value;
+}
+function parseTermId(text) {
+  if (text === null || text === undefined) return null;
+  if (!pyStrip(String(text))) return null;
+  var value = pyIntBig(text);
+  if (value === null || value < 0n) return null;
+  return value;
+}
+function checkFieldLimit(row) {
+  for (var i = 0; i < row.length; i++) {
+    if (cpLen(row[i]) > 131072) {
+      throw new Error("field larger than field limit (131072)");
+    }
+  }
+}
+function cellsMap(header, row) {
+  var cells = new Map();
+  for (var j = 0; j < header.length; j++) cells.set(header[j], row[j]);
+  return cells;
+}
+function cleanHeader(row) {
+  return row.map(function (name) { return pyStrip(name).replace(/^\uFEFF+/, ""); });
+}
+function parseTerms(text) {
+  var findings = [], terms = [], rowsRead = 0;
+  var allRows = parseCsvRows(String(text));
+  if (!allRows.length) throw new Error("input is empty, no header row found");
+  try { checkFieldLimit(allRows[0]); } catch (e) {
+    throw new Error("input is not a readable CSV file: " + e.message);
+  }
+  var header = cleanHeader(allRows[0]);
+  function col(name) { return header.indexOf(name) >= 0 ? name : null; }
+  var termIdColumn = col("term_id"), nameColumn = col("name"),
+    slugColumn = col("slug"), taxonomyColumn = col("taxonomy"),
+    countColumn = col("count"), parentIdColumn = col("parent_id"),
+    parentSlugColumn = col("parent_slug"),
+    descriptionColumn = col("description");
+  var createdColumn = col("created_date") || col("created") || col("date");
+  var missing = [];
+  [["term_id", termIdColumn], ["name", nameColumn], ["slug", slugColumn],
+   ["taxonomy", taxonomyColumn], ["count", countColumn]].forEach(function (pair) {
+    if (pair[1] === null) missing.push(pair[0]);
+  });
+  if (missing.length) {
+    throw new Error("input is missing required column(s): " + missing.join(", ") +
+      " (header is: " + header.join(", ") + ")");
+  }
+  var seenTermIds = new Set();
+  for (var r = 1; r < allRows.length; r++) {
+    var row = allRows[r], lineNumber = r + 1;
+    checkFieldLimit(row);
+    if (!row.length || row.every(function (c) { return pyStrip(c) === ""; })) continue;
+    rowsRead++;
+    if (row.length !== header.length) {
+      findings.push(Finding("row " + lineNumber, "taxonomy.malformed-row", "error",
+        "row has " + row.length + " fields but the header has " + header.length +
+        ", so the row was skipped"));
+      continue;
+    }
+    var cells = cellsMap(header, row);
+    var subject = "row " + lineNumber;
+    var termId = parseTermId(cells.get(termIdColumn));
+    if (termId === null) {
+      findings.push(Finding(subject, "taxonomy.invalid-term-id", "error",
+        "term id " + pyRepr(cells.get(termIdColumn)) +
+        " is not a whole number, so the row was skipped"));
+      continue;
+    }
+    var name = cells.get(nameColumn);
+    if (!pyStrip(name)) {
+      findings.push(Finding(subject, "taxonomy.missing-name", "error",
+        "row has no term name, so it was skipped"));
+      continue;
+    }
+    if (seenTermIds.has(termId)) {
+      findings.push(Finding("term " + termId.toString(), "taxonomy.duplicate-term-id", "error",
+        "term id " + termId.toString() +
+        " appears more than once in the export, so the extra row is suspect", termId));
+    } else {
+      seenTermIds.add(termId);
+    }
+    var countText = cells.get(countColumn);
+    var count;
+    if (!pyStrip(countText)) {
+      findings.push(Finding(
+        "term " + termId.toString() + " (" + pyStrip(name) + ")",
+        "taxonomy.missing-count", "warning",
+        "term " + termId.toString() + " (" + pyStrip(name) +
+        ") has a blank count, so it was treated as 0; re-export with a count for every term",
+        termId));
+      count = 0n;
+    } else {
+      count = parseCount(countText, lineNumber);
+    }
+    var parentId = null, parentIdInvalid = false;
+    if (parentIdColumn !== null) {
+      var rawParent = cells.get(parentIdColumn);
+      if (pyStrip(rawParent)) {
+        parentId = parseTermId(rawParent);
+        if (parentId === null) parentIdInvalid = true;
+      }
+    }
+    if (parentIdInvalid) {
+      findings.push(Finding(
+        "term " + termId.toString() + " (" + pyStrip(name) + ")",
+        "taxonomy.invalid-parent-id", "error",
+        "term " + termId.toString() + " (" + pyStrip(name) + ") has a parent id of " +
+        pyRepr(cells.get(parentIdColumn)) +
+        ", which is not a whole number, so it was treated as top-level", termId));
+    }
+    terms.push({
+      term_id: termId,
+      name: name,
+      slug: cells.get(slugColumn),
+      taxonomy: cells.get(taxonomyColumn),
+      count: count,
+      parent_id: parentId,
+      parent_slug: parentSlugColumn ? cells.get(parentSlugColumn) : "",
+      description: descriptionColumn ? cells.get(descriptionColumn) : "",
+      created_date: createdColumn ? cells.get(createdColumn) : "",
+      line: lineNumber
+    });
+  }
+  return { terms: terms, findings: findings, rowsRead: rowsRead };
+}
+function parsePosts(text) {
+  var findings = [], posts = [];
+  var allRows = parseCsvRows(String(text));
+  if (!allRows.length) throw new Error("posts file is empty, no header row found");
+  try { checkFieldLimit(allRows[0]); } catch (e) {
+    throw new Error("posts file is not a readable CSV file: " + e.message);
+  }
+  var header = cleanHeader(allRows[0]);
+  function col(name) { return header.indexOf(name) >= 0 ? name : null; }
+  var postIdColumn = col("post_id");
+  var titleColumn = col("post_title") || col("title");
+  var categoriesColumn = col("categories");
+  var tagsColumn = col("tags");
+  var missing = [];
+  [["post_id", postIdColumn], ["categories", categoriesColumn],
+   ["tags", tagsColumn]].forEach(function (pair) {
+    if (pair[1] === null) missing.push(pair[0]);
+  });
+  if (missing.length) {
+    throw new Error("posts file is missing required column(s): " + missing.join(", ") +
+      " (header is: " + header.join(", ") + ")");
+  }
+  for (var r = 1; r < allRows.length; r++) {
+    var row = allRows[r], lineNumber = r + 1;
+    checkFieldLimit(row);
+    if (!row.length || row.every(function (c) { return pyStrip(c) === ""; })) continue;
+    if (row.length !== header.length) {
+      findings.push(Finding("post row " + lineNumber, "taxonomy.malformed-post-row", "error",
+        "post row has " + row.length + " fields but the header has " + header.length +
+        ", so the row was skipped"));
+      continue;
+    }
+    var cells = cellsMap(header, row);
+    var postId = parseTermId(cells.get(postIdColumn));
+    if (postId === null) {
+      findings.push(Finding("post row " + lineNumber, "taxonomy.invalid-post-id", "error",
+        "post id " + pyRepr(cells.get(postIdColumn)) +
+        " is not a whole number, so the row was skipped"));
+      continue;
+    }
+    function slugList(cellText) {
+      return String(cellText).split(";")
+        .map(function (s) { return pyStrip(s); })
+        .filter(function (s) { return s !== ""; });
+    }
+    posts.push({
+      post_id: postId,
+      title: titleColumn ? cells.get(titleColumn) : "",
+      categories: slugList(cells.get(categoriesColumn)),
+      tags: slugList(cells.get(tagsColumn)),
+      line: lineNumber
+    });
+  }
+  return { posts: posts, findings: findings };
+}
+function termLabel(term) {
+  return "term " + term.term_id.toString() + " (" + pyStrip(term.name) + ")";
+}
+function findCycles(termsById) {
+  var cycles = new Map();
+  termsById.forEach(function (term) {
+    var path = [], index = new Map(), current = term;
+    while (current !== null && current !== undefined) {
+      var termId = current.term_id;
+      if (index.has(termId)) {
+        var core = path.slice(index.get(termId));
+        var key = core.map(function (id) { return id.toString(); }).sort().join(",");
+        if (!cycles.has(key)) {
+          var minId = core[0];
+          core.forEach(function (id) { if (id < minId) minId = id; });
+          var start = core.indexOf(minId);
+          var rotated = core.slice(start).concat(core.slice(0, start));
+          cycles.set(key, rotated.concat([rotated[0]]));
+        }
+        break;
+      }
+      index.set(termId, path.length);
+      path.push(termId);
+      var parentId = current.parent_id;
+      if (parentId === null) break;
+      if (parentId === termId) break;
+      current = termsById.get(parentId);
+    }
+  });
+  return Array.from(cycles.values());
+}
+function termDepth(term, termsById, memo) {
+  var termId = term.term_id;
+  if (memo.has(termId)) return memo.get(termId);
+  var depth = 0, current = term, seen = new Set();
+  while (true) {
+    var parentId = current.parent_id;
+    if (parentId === null) break;
+    if (parentId === current.term_id) { depth = null; break; }
+    if (seen.has(parentId)) { depth = null; break; }
+    seen.add(current.term_id);
+    depth += 1;
+    var parent = termsById.get(parentId);
+    if (parent === undefined) break;
+    current = parent;
+  }
+  memo.set(termId, depth);
+  return depth;
+}
+function checkDuplicateSlug(terms) {
+  var findings = [], groups = new Map(), order = [];
+  terms.forEach(function (term) {
+    var slug = pyStrip(term.slug).toLowerCase();
+    if (!slug) return;
+    var key = term.taxonomy + "\u0000" + slug;
+    if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+    groups.get(key).push(term);
+  });
+  order.forEach(function (key) {
+    var group = groups.get(key).slice().sort(function (a, b) {
+      return cmpBig(a.term_id, b.term_id);
+    });
+    if (group.length < 2) return;
+    var first = group[0];
+    group.slice(1).forEach(function (extra) {
+      findings.push(Finding(termLabel(extra), "taxonomy.duplicate-slug", "error",
+        "term " + extra.term_id.toString() + " (" + pyStrip(extra.name) + ") uses slug " +
+        pyRepr(extra.slug) + " in taxonomy " + pyRepr(extra.taxonomy) + ", which term " +
+        first.term_id.toString() + " (" + pyStrip(first.name) +
+        ") already uses, so merge the posts onto one term and delete the other"));
+    });
+  });
+  return findings;
+}
+function checkSlugCollision(terms) {
+  var findings = [], groups = new Map(), order = [];
+  terms.forEach(function (term) {
+    var slug = pyStrip(term.slug).toLowerCase();
+    if (!slug) return;
+    if (!groups.has(slug)) { groups.set(slug, []); order.push(slug); }
+    groups.get(slug).push(term);
+  });
+  order.forEach(function (slug) {
+    var taxonomies = [];
+    groups.get(slug).forEach(function (term) {
+      if (taxonomies.indexOf(term.taxonomy) < 0) taxonomies.push(term.taxonomy);
+    });
+    if (taxonomies.length < 2) return;
+    findings.push(Finding("slug " + slug, "taxonomy.slug-collision", "warning",
+      "slug " + pyRepr(slug) + " is used in taxonomies " +
+      taxonomies.slice().sort(cmpPyStr).join(", ") +
+      ", so a post can pick the wrong one; rename it in one taxonomy"));
+  });
+  return findings;
+}
+function mergeGroups(terms) {
+  var groups = new Map(), order = [];
+  terms.forEach(function (term) {
+    var key = term.taxonomy + "\u0000" + normalizeName(term.name);
+    if (!groups.has(key)) { groups.set(key, []); order.push(key); }
+    groups.get(key).push(term);
+  });
+  var result = [];
+  order.forEach(function (key) {
+    var members = groups.get(key);
+    var termIds = new Set(members.map(function (t) { return t.term_id; }));
+    if (termIds.size < 2) return;
+    var ordered = members.slice().sort(function (a, b) {
+      var c = cmpBig(b.count, a.count);
+      return c !== 0 ? c : cmpBig(a.term_id, b.term_id);
+    });
+    result.push({
+      taxonomy: members[0].taxonomy,
+      key: normalizeName(members[0].name),
+      canonical: ordered[0],
+      duplicates: ordered.slice(1),
+      combined_count: members.reduce(function (sum, t) { return sum + t.count; }, 0n)
+    });
+  });
+  return result;
+}
+function checkNearDuplicate(groups) {
+  return groups.map(function (group) {
+    var canonical = group.canonical;
+    var ids = [canonical].concat(group.duplicates)
+      .map(function (t) { return t.term_id.toString(); }).join(", ");
+    return Finding(termLabel(canonical), "taxonomy.near-duplicate", "warning",
+      "terms " + ids + " share the name " + pyRepr(pyStrip(canonical.name)) +
+      " in taxonomy " + pyRepr(group.taxonomy) + ", so merge them into " +
+      termLabel(canonical) + " and delete the rest");
+  });
+}
+function checkCategoryTagCollision(terms) {
+  var findings = [], byKey = new Map();
+  terms.forEach(function (term) {
+    var key = normalizeName(term.name);
+    if (!byKey.has(key)) byKey.set(key, new Set());
+    byKey.get(key).add(term.taxonomy);
+  });
+  Array.from(byKey.keys()).sort(cmpPyStr).forEach(function (key) {
+    var taxonomies = byKey.get(key);
+    if (taxonomies.has("category") && taxonomies.has("post_tag")) {
+      findings.push(Finding("name " + key, "taxonomy.category-tag-collision", "warning",
+        "name " + pyRepr(key) +
+        " is used as both a category and a tag, so pick one home for it and merge the posts onto it"));
+    }
+  });
+  return findings;
+}
+function checkEmptyTerm(terms, emptyError) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.count !== 0n) return;
+    findings.push(Finding(termLabel(term), "taxonomy.empty-term",
+      emptyError ? "error" : "warning",
+      "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+      ") has no posts assigned, so delete it or assign it to posts that need it"));
+  });
+  return findings;
+}
+function checkSinglePostTerm(terms, strict) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.count !== 1n) return;
+    findings.push(Finding(termLabel(term), "taxonomy.single-post-term",
+      strict ? "warning" : "info",
+      "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+      ") has only one post assigned, so check whether it earns its place or merge it into a broader term"));
+  });
+  return findings;
+}
+function checkUncategorizedUsed(terms) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.taxonomy !== "category") return;
+    if (pyStrip(term.slug).toLowerCase() !== "uncategorized") return;
+    if (term.count <= 0n) return;
+    findings.push(Finding(termLabel(term), "taxonomy.uncategorized-used", "warning",
+      "the default category " + pyStrip(term.name) + " still has " +
+      term.count.toString() +
+      " posts assigned, so assign them a real category and leave Uncategorized empty"));
+  });
+  return findings;
+}
+function checkOrphanChild(terms, termsById) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.parent_id === null) return;
+    if (!termsById.has(term.parent_id)) {
+      findings.push(Finding(termLabel(term), "taxonomy.orphan-child", "error",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+        ") has parent id " + term.parent_id.toString() +
+        ", which matches no term in the export, so point it at a parent that exists or make it top-level"));
+    }
+  });
+  return findings;
+}
+function checkSelfParent(terms) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.parent_id !== null && term.parent_id === term.term_id) {
+      findings.push(Finding(termLabel(term), "taxonomy.self-parent", "error",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+        ") is its own parent, so clear the parent or point it at a real parent"));
+    }
+  });
+  return findings;
+}
+function checkParentCycle(cycles, termsById) {
+  return cycles.map(function (cycle) {
+    var first = termsById.get(cycle[0]);
+    var path = cycle.map(function (id) { return id.toString(); }).join(" -> ");
+    return Finding("cycle " + path, "taxonomy.parent-cycle", "error",
+      "parent chain loops back on itself (" + path +
+      "), so break the cycle by clearing one parent link in the loop; term " +
+      first.term_id.toString() + " is " + pyStrip(first.name));
+  });
+}
+function checkInvalidSlug(terms) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (!isValidSlug(term.slug)) {
+      findings.push(Finding(termLabel(term), "taxonomy.invalid-slug", "error",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) + ") has slug " +
+        pyRepr(term.slug) +
+        ", which is not lowercase letters, digits, and hyphens only, so rewrite it"));
+    }
+  });
+  return findings;
+}
+function checkWhitespaceName(terms) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.name !== pyStrip(term.name)) {
+      findings.push(Finding(termLabel(term), "taxonomy.whitespace-name", "error",
+        "term " + term.term_id.toString() +
+        " has a name with leading or trailing whitespace, so trim it"));
+    }
+  });
+  return findings;
+}
+function checkDeepHierarchy(terms, termsById, maxDepth) {
+  var findings = [], memo = new Map();
+  terms.forEach(function (term) {
+    var depth = termDepth(term, termsById, memo);
+    if (depth === null) return;
+    if (BigInt(depth) > maxDepth) {
+      findings.push(Finding(termLabel(term), "taxonomy.deep-hierarchy", "warning",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+        ") sits at depth " + depth + ", deeper than the --max-depth limit of " +
+        maxDepth.toString() + ", so flatten the tree or merge a level into its parent"));
+    }
+  });
+  return findings;
+}
+function checkMissingDescription(terms, requireDescriptions) {
+  var findings = [];
+  terms.forEach(function (term) {
+    if (term.taxonomy !== "category") return;
+    if (pyStrip(term.description)) return;
+    findings.push(Finding(termLabel(term), "taxonomy.missing-description",
+      requireDescriptions ? "warning" : "info",
+      "category " + term.term_id.toString() + " (" + pyStrip(term.name) +
+      ") has no description, so write a short one"));
+  });
+  return findings;
+}
+function checkReservedSlug(terms) {
+  var findings = [], defaultId = null;
+  var sorted = terms.slice().sort(function (a, b) { return cmpBig(a.term_id, b.term_id); });
+  for (var i = 0; i < sorted.length; i++) {
+    if (sorted[i].taxonomy === "category" &&
+        pyStrip(sorted[i].slug).toLowerCase() === "uncategorized") {
+      defaultId = sorted[i].term_id;
+      break;
+    }
+  }
+  terms.forEach(function (term) {
+    if (pyStrip(term.slug).toLowerCase() !== "uncategorized") return;
+    if (term.term_id === defaultId) return;
+    findings.push(Finding(termLabel(term), "taxonomy.reserved-slug", "warning",
+      "term " + term.term_id.toString() + " (" + pyStrip(term.name) + ") in taxonomy " +
+      pyRepr(term.taxonomy) + " uses the reserved slug " + pyRepr(term.slug) +
+      ", so rename it"));
+  });
+  return findings;
+}
+function checkTaxonomyValue(terms) {
+  var findings = [];
+  terms.forEach(function (term) {
+    var taxonomy = term.taxonomy;
+    if (!pyStrip(taxonomy)) {
+      findings.push(Finding(termLabel(term), "taxonomy.missing-taxonomy", "error",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) +
+        ") has no taxonomy, so fill it in"));
+    } else if (taxonomy !== pyStrip(taxonomy) ||
+        taxonomy !== taxonomy.toLowerCase() || taxonomy.indexOf(" ") >= 0) {
+      findings.push(Finding(termLabel(term), "taxonomy.invalid-taxonomy", "error",
+        "term " + term.term_id.toString() + " (" + pyStrip(term.name) + ") has taxonomy " +
+        pyRepr(taxonomy) +
+        ", which contains spaces or uppercase letters, so rewrite it with lowercase letters, digits, underscores, and hyphens only"));
+    }
+  });
+  return findings;
+}
+function checkPosts(posts, taxonomyFilter, maxTags, maxCategories) {
+  var findings = [], problems = [];
+  var runTags = taxonomyFilter === null || taxonomyFilter === "post_tag";
+  var runCategories = taxonomyFilter === null || taxonomyFilter === "category";
+  posts.forEach(function (post) {
+    var label = "post " + post.post_id.toString();
+    if (pyStrip(post.title)) label += " (" + pyStrip(post.title) + ")";
+    if (runTags && BigInt(post.tags.length) > maxTags) {
+      findings.push(Finding(label, "taxonomy.over-tagged-post", "warning",
+        "post " + post.post_id.toString() + " has " + post.tags.length +
+        " tags, over the --max-tags limit of " + maxTags.toString() +
+        ", so remove tags until it is under the limit"));
+      problems.push([post, "over-tagged", post.tags.length, post.categories.length]);
+    }
+    if (runCategories && BigInt(post.categories.length) > maxCategories) {
+      findings.push(Finding(label, "taxonomy.over-categorized-post", "warning",
+        "post " + post.post_id.toString() + " has " + post.categories.length +
+        " categories, over the --max-categories limit of " + maxCategories.toString() +
+        ", so remove categories until it is under the limit"));
+      problems.push([post, "over-categorized", post.tags.length, post.categories.length]);
+    }
+    if (runCategories && post.categories.length === 1 &&
+        pyStrip(post.categories[0]).toLowerCase() === "uncategorized") {
+      findings.push(Finding(label, "taxonomy.uncategorized-only-post", "warning",
+        "post " + post.post_id.toString() +
+        " has Uncategorized as its only category, so assign it a real category"));
+      problems.push([post, "uncategorized-only", post.tags.length, post.categories.length]);
+    }
+  });
+  return { findings: findings, problems: problems };
+}
+function audit(terms, posts, groups, cycles, termsById, opts) {
+  var findings = [];
+  findings = findings.concat(checkTaxonomyValue(terms));
+  findings = findings.concat(checkDuplicateSlug(terms));
+  findings = findings.concat(checkSlugCollision(terms));
+  findings = findings.concat(checkNearDuplicate(groups));
+  findings = findings.concat(checkCategoryTagCollision(terms));
+  findings = findings.concat(checkEmptyTerm(terms, opts.emptyError));
+  findings = findings.concat(checkSinglePostTerm(terms, opts.strict));
+  findings = findings.concat(checkUncategorizedUsed(terms));
+  findings = findings.concat(checkOrphanChild(terms, termsById));
+  findings = findings.concat(checkSelfParent(terms));
+  findings = findings.concat(checkParentCycle(cycles, termsById));
+  findings = findings.concat(checkInvalidSlug(terms));
+  findings = findings.concat(checkWhitespaceName(terms));
+  findings = findings.concat(checkDeepHierarchy(terms, termsById, opts.maxDepth));
+  findings = findings.concat(checkMissingDescription(terms, opts.requireDescriptions));
+  findings = findings.concat(checkReservedSlug(terms));
+  var postProblems = [];
+  if (posts !== null) {
+    var postResult = checkPosts(posts, opts.taxonomy, opts.maxTags, opts.maxCategories);
+    findings = findings.concat(postResult.findings);
+    postProblems = postResult.problems;
+  }
+  return { findings: findings, postProblems: postProblems };
+}
+function orphansCyclesRows(terms, cycles) {
+  var rows = [];
+  var termsById = new Map();
+  terms.forEach(function (term) { termsById.set(term.term_id, term); });
+  terms.forEach(function (term) {
+    if (term.parent_id === null) return;
+    if (term.parent_id === term.term_id) {
+      rows.push({
+        term_id: term.term_id, name: pyStrip(term.name),
+        problem: "self-parent", detail: "parent_id " + term.parent_id.toString()
+      });
+    } else if (!termsById.has(term.parent_id)) {
+      rows.push({
+        term_id: term.term_id, name: pyStrip(term.name),
+        problem: "orphan-child", detail: "parent_id " + term.parent_id.toString()
+      });
+    }
+  });
+  cycles.forEach(function (cycle) {
+    var first = termsById.get(cycle[0]);
+    rows.push({
+      term_id: first.term_id, name: pyStrip(first.name),
+      problem: "parent-cycle",
+      detail: cycle.map(function (id) { return id.toString(); }).join(" -> ")
+    });
+  });
+  rows.sort(function (a, b) {
+    var c = cmpBig(a.term_id, b.term_id);
+    return c !== 0 ? c : cmpPyStr(a.problem, b.problem);
+  });
+  return rows;
+}
+function summarize(terms, findings, rowsRead, groups, cycles, posts, postProblems) {
+  var errors = findings.filter(function (f) { return f.severity === "error"; }).length;
+  var warnings = findings.filter(function (f) { return f.severity === "warning"; }).length;
+  var info = findings.filter(function (f) { return f.severity === "info"; }).length;
+  var byTaxonomy = new Map(), order = [];
+  terms.forEach(function (term) {
+    var taxonomy = term.taxonomy || "(missing)";
+    if (!byTaxonomy.has(taxonomy)) {
+      byTaxonomy.set(taxonomy, {
+        taxonomy: taxonomy, terms: 0, empty: 0, single_post: 0, total_posts: 0n
+      });
+      order.push(taxonomy);
+    }
+    var row = byTaxonomy.get(taxonomy);
+    row.terms++;
+    if (term.count === 0n) row.empty++;
+    if (term.count === 1n) row.single_post++;
+    row.total_posts += term.count;
+  });
+  var countsTable = order.map(function (t) { return byTaxonomy.get(t); });
+  var grouped = new Map(), groupOrder = [];
+  findings.forEach(function (item) {
+    var key = item.severity + "\u0000" + item.rule;
+    if (!grouped.has(key)) {
+      grouped.set(key, {
+        severity: item.severity, code: item.rule, count: 0,
+        fix: FIXES[item.rule] || "", examples: []
+      });
+      groupOrder.push(key);
+    }
+    var entry = grouped.get(key);
+    entry.count++;
+    if (entry.examples.length < 5) entry.examples.push(item.subject);
+  });
+  var severityRank = { error: 0, warning: 1, info: 2 };
+  var groupedList = groupOrder.map(function (k) { return grouped.get(k); });
+  groupedList.sort(function (a, b) {
+    if (severityRank[a.severity] !== severityRank[b.severity]) {
+      return severityRank[a.severity] - severityRank[b.severity];
+    }
+    return cmpPyStr(a.code, b.code);
+  });
+  var rules = Array.from(new Set(findings.map(function (f) { return f.rule; })))
+    .sort(cmpPyStr);
+  return {
+    terms: terms.length,
+    rows_read: rowsRead,
+    findings: findings.length,
+    errors: errors,
+    warnings: warnings,
+    info: info,
+    terms_by_taxonomy: {
+      __pairs: countsTable.map(function (row) { return [row.taxonomy, row.terms]; })
+    },
+    counts_table: countsTable,
+    merge_groups: groups.map(function (group) {
+      return {
+        taxonomy: group.taxonomy,
+        key: group.key,
+        canonical_term_id: group.canonical.term_id,
+        canonical_name: pyStrip(group.canonical.name),
+        canonical_slug: group.canonical.slug,
+        canonical_count: group.canonical.count,
+        duplicates: group.duplicates.map(function (term) {
+          return {
+            term_id: term.term_id, name: pyStrip(term.name),
+            slug: term.slug, count: term.count
+          };
+        }),
+        combined_count: group.combined_count
+      };
+    }),
+    empty_terms: terms.filter(function (t) { return t.count === 0n; })
+      .map(function (term) {
+        return {
+          term_id: term.term_id, name: pyStrip(term.name),
+          slug: term.slug, taxonomy: term.taxonomy
+        };
+      }),
+    orphans_cycles: orphansCyclesRows(terms, cycles),
+    post_problems: postProblems.map(function (tuple) {
+      return {
+        post_id: tuple[0].post_id, title: pyStrip(tuple[0].title),
+        problem: tuple[1], tags: tuple[2], categories: tuple[3]
+      };
+    }),
+    posts_checked: posts !== null ? posts.length : 0,
+    grouped_findings: groupedList,
+    findings_detail: findings.map(function (f) {
+      return { subject: f.subject, rule: f.rule, severity: f.severity, message: f.message };
+    }),
+    per_rule: {
+      __pairs: rules.map(function (rule) {
+        return [rule, findings.filter(function (f) { return f.rule === rule; }).length];
+      })
+    }
+  };
+}
+function renderText(findings, summary, asOf, filename, taxonomyFilter, postsSkipped) {
+  var lines = [];
+  lines.push("wp-taxonomy-doctor 1.0.0");
+  lines.push("file: " + filename);
+  if (asOf !== null) lines.push("as of: " + asOf);
+  else lines.push("as of: " + fmtDate(nowTs()));
+  lines.push("rows read: " + summary.rows_read);
+  lines.push("terms: " + summary.terms);
+  if (taxonomyFilter !== null) lines.push("taxonomy filter: " + taxonomyFilter);
+  lines.push("terms by taxonomy: " + summary.terms_by_taxonomy.__pairs
+    .map(function (pair) { return pair[0] + " " + pair[1]; }).join(", "));
+  if (postsSkipped) lines.push("post checks skipped (no posts file)");
+  else if (summary.posts_checked > 0) lines.push("posts checked: " + summary.posts_checked);
+  lines.push("");
+  lines.push("Findings: " + summary.findings + ", errors: " + summary.errors +
+    ", warnings: " + summary.warnings + ", info: " + summary.info);
+  lines.push("");
+  lines.push("Terms by taxonomy:");
+  lines.push(padRightCp("taxonomy", 16) + " " + padLeftCp("terms", 6) + " " +
+    padLeftCp("empty", 6) + " " + padLeftCp("single-post", 11) + " " +
+    padLeftCp("total posts", 12));
+  summary.counts_table.forEach(function (row) {
+    lines.push(padRightCp(truncate(row.taxonomy, 16), 16) + " " +
+      padLeftCp(String(row.terms), 6) + " " + padLeftCp(String(row.empty), 6) + " " +
+      padLeftCp(String(row.single_post), 11) + " " +
+      padLeftCp(row.total_posts.toString(), 12));
+  });
+  lines.push("");
+  if (summary.merge_groups.length) {
+    lines.push("Merge groups:");
+    summary.merge_groups.forEach(function (group) {
+      lines.push("canonical: " + group.canonical_term_id.toString() + " " +
+        group.canonical_name + " (" + group.canonical_slug + ", " +
+        group.canonical_count.toString() + " posts), combined " +
+        group.combined_count.toString() + " posts");
+      lines.push("  duplicates: " + group.duplicates.map(function (item) {
+        return item.term_id.toString() + " " + item.name + " (" + item.slug + ", " +
+          item.count.toString() + ")";
+      }).join("; "));
+    });
+    lines.push("");
+  }
+  if (summary.empty_terms.length) {
+    lines.push("Empty terms:");
+    lines.push(padRightCp("term_id", 8) + " " + padRightCp("name", 28) + " " +
+      padRightCp("slug", 20) + " " + padRightCp("taxonomy", 16));
+    summary.empty_terms.forEach(function (term) {
+      lines.push(padRightCp(term.term_id.toString(), 8) + " " +
+        padRightCp(truncate(term.name, 28), 28) + " " +
+        padRightCp(truncate(term.slug, 20), 20) + " " +
+        padRightCp(truncate(term.taxonomy, 16), 16));
+    });
+    lines.push("");
+  }
+  if (summary.orphans_cycles.length) {
+    lines.push("Orphan and cycle terms:");
+    lines.push(padRightCp("term_id", 8) + " " + padRightCp("name", 28) + " " +
+      padRightCp("problem", 14) + " " + "parent_id/cycle");
+    summary.orphans_cycles.forEach(function (row) {
+      lines.push(padRightCp(row.term_id.toString(), 8) + " " +
+        padRightCp(truncate(row.name, 28), 28) + " " +
+        padRightCp(row.problem, 14) + " " + row.detail);
+    });
+    lines.push("");
+  }
+  if (summary.post_problems.length) {
+    lines.push("Posts with problems:");
+    lines.push(padRightCp("post_id", 8) + " " + padRightCp("title", 32) + " " +
+      padRightCp("problem", 18) + " " + padLeftCp("tags", 5) + " " +
+      padLeftCp("categories", 10));
+    summary.post_problems.forEach(function (row) {
+      lines.push(padRightCp(row.post_id.toString(), 8) + " " +
+        padRightCp(truncate(row.title || "(no title)", 32), 32) + " " +
+        padRightCp(row.problem, 18) + " " + padLeftCp(String(row.tags), 5) + " " +
+        padLeftCp(String(row.categories), 10));
+    });
+    lines.push("");
+  }
+  if (summary.grouped_findings.length) {
+    lines.push("Findings:");
+    summary.grouped_findings.forEach(function (entry) {
+      lines.push(entry.severity.toUpperCase() + " " + entry.code + ": " + entry.count +
+        " finding(s). Fix: " + entry.fix);
+      entry.examples.forEach(function (example) {
+        lines.push("  e.g. " + example);
+      });
+    });
+  } else {
+    lines.push("All terms clean.");
+  }
+  return lines.join("\n") + "\n";
+}
+function renderJson(summary, asOf, filename, taxonomyFilter, postsSkipped) {
+  var report = {
+    name: "wp-taxonomy-doctor",
+    version: "1.0.0",
+    file: filename,
+    as_of: asOf,
+    taxonomy_filter: taxonomyFilter,
+    posts_skipped: postsSkipped,
+    terms: summary.terms,
+    rows_read: summary.rows_read,
+    findings: summary.findings,
+    errors: summary.errors,
+    warnings: summary.warnings,
+    info: summary.info,
+    terms_by_taxonomy: summary.terms_by_taxonomy,
+    counts_table: summary.counts_table,
+    merge_groups: summary.merge_groups,
+    empty_terms: summary.empty_terms,
+    orphans_cycles: summary.orphans_cycles,
+    post_problems: summary.post_problems,
+    posts_checked: summary.posts_checked,
+    grouped_findings: summary.grouped_findings,
+    findings_detail: summary.findings_detail,
+    per_rule: summary.per_rule
+  };
+  return pyJson(report, 0) + "\n";
+}
+function parseIntArgOption(v, defValue, flagName, positive) {
+  if (v === undefined || v === null || v === "") return defValue;
+  var value = pyIntBig(String(v));
+  if (value === null) {
+    throw new Error("argument " + flagName + ": " + pyRepr(String(v)) +
+      " is not a valid whole number");
+  }
+  if (value < 0n) {
+    throw new Error("argument " + flagName + ": value must not be negative");
+  }
+  if (positive && value === 0n) {
+    throw new Error("argument " + flagName + ": value must be greater than 0");
+  }
+  return value;
+}
+window.runTool = function (csvText, options) {
+  options = options || {};
+  try {
+    var opts = {
+      taxonomy: options.taxonomy === undefined || options.taxonomy === null
+        ? null : String(options.taxonomy),
+      maxTags: parseIntArgOption(options.maxTags, 10n, "--max-tags", true),
+      maxCategories: parseIntArgOption(options.maxCategories, 3n, "--max-categories", true),
+      maxDepth: parseIntArgOption(options.maxDepth, 3n, "--max-depth", false),
+      strict: !!options.strict,
+      emptyError: !!options.emptyError,
+      requireDescriptions: !!options.requireDescriptions
+    };
+    var asOf = options.asOf === undefined || options.asOf === null
+      ? null : String(options.asOf);
+    var filename = options.filename ? String(options.filename) : "<text>";
+    var parsed = parseTerms(csvText === undefined || csvText === null ? "" : String(csvText));
+    var terms = parsed.terms, findings = parsed.findings;
+    var posts = null;
+    var postsSkipped = options.postsText === undefined || options.postsText === null;
+    if (!postsSkipped) {
+      var parsedPosts = parsePosts(String(options.postsText));
+      posts = parsedPosts.posts;
+      findings = findings.concat(parsedPosts.findings);
+    }
+    if (opts.taxonomy !== null) {
+      var keptIds = new Set(terms
+        .filter(function (t) { return t.taxonomy === opts.taxonomy; })
+        .map(function (t) { return t.term_id; }));
+      terms = terms.filter(function (t) { return t.taxonomy === opts.taxonomy; });
+      findings = findings.filter(function (item) {
+        return item.term_id === null || keptIds.has(item.term_id);
+      });
+    }
+    var termsById = new Map();
+    terms.forEach(function (term) {
+      if (!termsById.has(term.term_id)) termsById.set(term.term_id, term);
+    });
+    var groups = mergeGroups(terms);
+    var cycles = findCycles(termsById);
+    var auditResult = audit(terms, posts, groups, cycles, termsById, opts);
+    findings = findings.concat(auditResult.findings);
+    var summary = summarize(terms, findings, parsed.rowsRead, groups, cycles,
+      posts, auditResult.postProblems);
+    if (options.noMergeSuggest) summary.merge_groups = [];
+    if (options.json) return renderJson(summary, asOf, filename, opts.taxonomy, postsSkipped);
+    return renderText(findings, summary, asOf, filename, opts.taxonomy, postsSkipped);
+  } catch (e) {
+    return "ERROR: " + e.message + "\n";
+  }
+};
+function pyJsonEscape(s) {
+  var out = '"';
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i), ch = s[i];
+    if (ch === '"') out += '\\"';
+    else if (ch === "\\") out += "\\\\";
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else if (ch === "\b") out += "\\b";
+    else if (ch === "\f") out += "\\f";
+    else if (c < 0x20 || c > 0x7e) {
+      var hex = c.toString(16);
+      while (hex.length < 4) hex = "0" + hex;
+      out += "\\u" + hex;
+    } else out += ch;
+  }
+  return out + '"';
+}
+function pyJson(value, ind) {
+  var pad = " ".repeat(ind), pad2 = " ".repeat(ind + 2);
+  if (value === null) return "null";
+  if (value === true) return "true";
+  if (value === false) return "false";
+  if (typeof value === "bigint") return value.toString();
+  if (value && value.__raw !== undefined) return value.__raw;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return pyJsonEscape(value);
+  if (value && value.__pairs !== undefined) {
+    if (!value.__pairs.length) return "{}";
+    return "{\n" + value.__pairs.map(function (pair) {
+      return pad2 + pyJsonEscape(pair[0]) + ": " + pyJson(pair[1], ind + 2);
+    }).join(",\n") + "\n" + pad + "}";
+  }
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return "[\n" + value.map(function (item) {
+      return pad2 + pyJson(item, ind + 2);
+    }).join(",\n") + "\n" + pad + "]";
+  }
+  var keys = Object.keys(value);
+  if (!keys.length) return "{}";
+  return "{\n" + keys.map(function (k) {
+    return pad2 + pyJsonEscape(k) + ": " + pyJson(value[k], ind + 2);
+  }).join(",\n") + "\n" + pad + "}";
+}
+</script>
+<script>
+var SAMPLE = "\ufeffterm_id,name,slug,taxonomy,count,parent_id,parent_slug,description,created_date\n1,Uncategorized,uncategorized,category,5,,,Default category for posts without one,2024-01-01\n2,SEO Tips,seo-tips,category,42,,,\"Search tips, tricks, and checklists\",2024-02-01\n3,seo-tips,seo-tips,category,12,,,Lowercase duplicate of SEO Tips,2024-02-02\n4,seo tips,seo-tips-2,category,8,,,Same name with a different slug,2024-02-03\n5,SEO Tip,seo-tip,category,3,,,Singular form of SEO Tips,2024-02-04\n6,Guides,guides,category,30,,,How-to guides,2024-02-05\n7,Tutorials,tutorials,category,0,,,Step by step tutorials,2024-02-06\n8,News,news,category,1,,,Site news,2024-02-07\n9,Reviews,reviews,category,0,,,Product reviews,2024-02-08\n10,Destinations,destinations,category,20,,,Travel destinations,2024-03-01\n11,Europe,europe,category,15,10,destinations,European destinations,2024-03-02\n12,France,france,category,9,11,europe,French destinations,2024-03-03\n13,Paris,paris,category,4,12,france,Paris guides,2024-03-04\n14,Montmartre,montmartre,category,2,13,paris,Montmartre walks,2024-03-05\n15,Lost Child,lost-child,category,6,999,,Parent term 999 does not exist,2024-03-06\n16,Loop Self,loop-self,category,7,16,loop-self,Points at itself,2024-03-07\n17,Cycle A,cycle-a,category,5,18,cycle-b,First half of a two term cycle,2024-03-08\n18,Cycle B,cycle-b,category,5,17,cycle-a,Second half of a two term cycle,2024-03-09\n19,Tri A,tri-a,category,4,20,tri-b,First third of a three term cycle,2024-03-10\n20,Tri B,tri-b,category,4,21,tri-c,Second third of a three term cycle,2024-03-11\n21,Tri C,tri-c,category,4,19,tri-a,Third third of a three term cycle,2024-03-12\n22,Upper Slug,SEO-Tips,category,6,,,Slug with uppercase letters,2024-03-13\n23,Space Slug,space slug,category,2,,,Slug with a space,2024-03-14\n24, SEO Tips ,seo-tips-3,category,1,,,Name with surrounding spaces,2024-03-15\n25,No Count,no-count,category,,,,Count left blank in the export,2024-03-16\n26,No Desc,no-desc,category,7,,,,2024-03-17\n27,Uncategorized Tag,uncategorized,post_tag,3,,,A tag reusing the default slug,2024-04-01\n28,guides,guides,post_tag,18,,,Tag version of Guides,2024-04-02\n29,guide-posts,guide-posts,post_tag,9,,,Not a collision with guides,2024-04-03\n30,WordPress,wordpress,post_tag,25,,,WordPress tag,2024-04-04\n31,Plugins,plugins,post_tag,0,,,Empty tag,2024-04-05\n32,Bad Taxonomy,bad-taxonomy,Post_Tag,2,,,Taxonomy with uppercase letters,2024-04-06\n33,No Taxonomy,no-taxonomy,,2,,,Taxonomy left blank,2024-04-07\n34,Product Type,product-type,product_type,11,,,Custom taxonomy example,2024-05-01\n35,Gadgets,gadgets,product_type,5,34,product-type,Child of Product Type,2024-05-02\n";
+var POSTS_SAMPLE = "post_id,post_title,categories,tags\n101,\"First post, no category\",uncategorized,wordpress;guides;guide-posts;plugins;uncategorized;seo;tips;tutorial;review;news;extra\n102,Boundary post,seo-tips;tutorials;news,wordpress;guides;guide-posts;plugins;uncategorized;seo;tips;tutorial;review;news\n103,Too many categories,seo-tips;tutorials;news;guides,wordpress;guides\n104,Uncategorized only,uncategorized,wordpress\n105,Normal post,seo-tips;tutorials,wordpress;guides\n";
+var inputEl = document.getElementById("input");
+var postsEl = document.getElementById("posts-input");
+var outEl = document.getElementById("out");
+var formatEl = document.getElementById("opt-format");
+var fileName = "examples/sample.csv";
+var lastReport = "";
+function readFileInto(el, input, setName) {
+  input.addEventListener("change", function (ev) {
+    var f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    if (setName) setName(f.name);
+    var reader = new FileReader();
+    reader.onload = function () { el.value = String(reader.result || ""); };
+    reader.readAsText(f);
+  });
+}
+readFileInto(inputEl, document.getElementById("file"), function (n) { fileName = n; });
+readFileInto(postsEl, document.getElementById("posts-file"), null);
+inputEl.addEventListener("input", function () { fileName = "<text>"; });
+function el(id) { return document.getElementById(id); }
+function runNow() {
+  var asOfValue = el("opt-asof").value;
+  var taxonomyValue = el("opt-taxonomy").value;
+  var options = {
+    filename: fileName,
+    postsText: postsEl.value === "" ? null : postsEl.value,
+    asOf: asOfValue === "" ? null : asOfValue,
+    json: formatEl.value === "json",
+    taxonomy: taxonomyValue === "" ? null : taxonomyValue,
+    maxTags: el("opt-max-tags").value,
+    maxCategories: el("opt-max-categories").value,
+    maxDepth: el("opt-max-depth").value,
+    strict: el("opt-strict").checked,
+    emptyError: el("opt-empty-error").checked,
+    requireDescriptions: el("opt-require-descriptions").checked,
+    noMergeSuggest: el("opt-no-merge-suggest").checked
+  };
+  try {
+    lastReport = window.runTool(inputEl.value, options);
+    outEl.textContent = lastReport;
+  } catch (e) {
+    lastReport = "ERROR: " + e.message + "\n";
+    outEl.textContent = lastReport;
+  }
+}
+function loadSample() {
+  inputEl.value = SAMPLE;
+  postsEl.value = POSTS_SAMPLE;
+  fileName = "examples/sample.csv";
+  el("opt-asof").value = "2026-12-10";
+  el("opt-taxonomy").value = "";
+  el("opt-max-tags").value = "10";
+  el("opt-max-categories").value = "3";
+  el("opt-max-depth").value = "3";
+  el("opt-strict").checked = false;
+  el("opt-empty-error").checked = false;
+  el("opt-require-descriptions").checked = false;
+  el("opt-no-merge-suggest").checked = false;
+}
+document.getElementById("sample").addEventListener("click", function () {
+  loadSample();
+  runNow();
+});
+document.getElementById("run").addEventListener("click", runNow);
+document.getElementById("download").addEventListener("click", function () {
+  var text = lastReport || outEl.textContent;
+  var blob = new Blob([text], { type: "text/plain" });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement("a");
+  a.href = url;
+  a.download = formatEl.value === "json" ? "wp-taxonomy-report.json" : "wp-taxonomy-report.txt";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+});
+loadSample();
+runNow();
+</script>
+</body>
+</html>
