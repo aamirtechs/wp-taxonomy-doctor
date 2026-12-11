@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wp-taxonomy-doctor"
+version = "1.0.0"
+description = "Audit a WordPress terms CSV export for duplicate slugs, slug collisions, near-duplicate names, category-tag collisions, empty terms, single-post terms, Uncategorized in use, orphaned children, self-parent terms, parent cycles, invalid slugs, whitespace names, deep hierarchies, missing descriptions, and reserved slugs, plus post checks with an optional posts CSV"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+
+[project.scripts]
+wp-taxonomy-doctor = "wp_taxonomy_doctor:main_entry"
+
+[tool.setuptools]
+py-modules = ["wp_taxonomy_doctor"]

@@ -1,0 +1,6 @@
+post_id,post_title,categories,tags
+101,"First post, no category",uncategorized,wordpress;guides;guide-posts;plugins;uncategorized;seo;tips;tutorial;review;news;extra
+102,Boundary post,seo-tips;tutorials;news,wordpress;guides;guide-posts;plugins;uncategorized;seo;tips;tutorial;review;news
+103,Too many categories,seo-tips;tutorials;news;guides,wordpress;guides
+104,Uncategorized only,uncategorized,wordpress
+105,Normal post,seo-tips;tutorials,wordpress;guides

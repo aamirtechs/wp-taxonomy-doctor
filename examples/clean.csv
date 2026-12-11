@@ -1,0 +1,5 @@
+term_id,name,slug,taxonomy,count,parent_id,parent_slug,description,created_date
+1,News,news,category,12,,,Site news,2024-01-01
+2,Guides,guides,category,8,,,How-to guides,2024-01-02
+3,WordPress,wordpress,post_tag,10,,,,2024-01-03
+4,Plugins,plugins,post_tag,6,,,,2024-01-04

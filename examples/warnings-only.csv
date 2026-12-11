@@ -1,0 +1,6 @@
+term_id,name,slug,taxonomy,count,parent_id,parent_slug,description,created_date
+1,News,news,category,5,,,Site news,2024-01-01
+2,Archive,archive,category,0,,,Old posts,2024-01-02
+3,Drafts,drafts,category,1,,,Draft posts,2024-01-03
+4,Guides,guides,category,8,,,How-to guides,2024-01-04
+5,guides,guides,post_tag,6,,,,2024-01-05
