@@ -206,10 +206,13 @@ the README and CHANGELOG:
 * Only term_id, name, slug, taxonomy, and
   count are required. The other columns are
   optional, and the checks that need a missing
-  column are skipped. Header names must match
-  exactly (lowercase, underscores); WP All
-  Export header variants are a seeded good
-  first issue.
+  column are skipped. Header names match
+  case-insensitively after trimming, and the
+  WP All Export variants Term ID, Term Name,
+  Term Slug, Taxonomy, Count, Parent ID, Parent
+  Slug, Description, and Created Date are
+  accepted alongside the canonical lowercase
+  names.
 * --as-of only appears in the report header;
   it changes no check. A date-only value
   means the export date it labels.
@@ -330,10 +333,19 @@ def parse_positive_int_arg(text):
 
 
 def find_column(header, names):
-    """Return the first of names present in header, or None."""
+    """Return the first of names present in header, or None.
+
+    Matching ignores surrounding whitespace and case, so
+    WP All Export headers such as "Term ID" match too,
+    while the canonical lowercase names keep working.
+    """
+    columns = {}
+    for column in header:
+        columns.setdefault(column.strip().lower(), column)
     for name in names:
-        if name in header:
-            return name
+        key = name.strip().lower()
+        if key in columns:
+            return columns[key]
     return None
 
 
@@ -451,7 +463,12 @@ def parse_terms(handle):
     Only term_id, name, slug, taxonomy, and
     count are required; the other columns are
     optional, and the checks that need a missing
-    column are skipped.
+    column are skipped. Header names match
+    case-insensitively after trimming, so the
+    WP All Export variants (Term ID, Term Name,
+    Term Slug, Parent ID, Parent Slug, and
+    Created Date) work alongside the canonical
+    lowercase names.
     """
     findings = []
     terms = []
@@ -464,16 +481,17 @@ def parse_terms(handle):
     except csv.Error as exc:
         raise ValueError("input is not a readable CSV file: %s" % exc)
     header = [name.strip().lstrip("\ufeff") for name in header]
-    term_id_column = find_column(header, ("term_id",))
-    name_column = find_column(header, ("name",))
-    slug_column = find_column(header, ("slug",))
+    term_id_column = find_column(header, ("term_id", "term id"))
+    name_column = find_column(header, ("name", "term name"))
+    slug_column = find_column(header, ("slug", "term slug"))
     taxonomy_column = find_column(header, ("taxonomy",))
     count_column = find_column(header, ("count",))
-    parent_id_column = find_column(header, ("parent_id",))
-    parent_slug_column = find_column(header, ("parent_slug",))
+    parent_id_column = find_column(header, ("parent_id", "parent id"))
+    parent_slug_column = find_column(
+        header, ("parent_slug", "parent slug"))
     description_column = find_column(header, ("description",))
     created_column = find_column(
-        header, ("created_date", "created", "date"))
+        header, ("created_date", "created date", "created", "date"))
     missing = [label for label, column in (
         ("term_id", term_id_column), ("name", name_column),
         ("slug", slug_column), ("taxonomy", taxonomy_column),

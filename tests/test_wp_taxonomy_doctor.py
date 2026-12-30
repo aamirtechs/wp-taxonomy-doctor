@@ -864,6 +864,46 @@ class TestParsing(unittest.TestCase):
         terms, _, _ = audit_terms(text)
         self.assertEqual(len(terms), 1)
 
+    def test_wp_all_export_headers_match_canonical(self):
+        """WP All Export headers give the same merge group as canonical."""
+        variant = (
+            "Term ID,Term Name,Term Slug,Taxonomy,Count,Parent ID,"
+            "Parent Slug,Description,Created Date\n"
+            "2,SEO Tips,seo-tips,category,42,,,Some description,"
+            "2024-01-01\n"
+            "3,seo-tips,seo-tips-2,category,12,,,Some description,"
+            "2024-01-02\n"
+            "4,seo tips,seo-tips-3,category,8,,,Some description,"
+            "2024-01-03\n"
+            "5,SEO Tip,seo-tip,category,3,,,Some description,"
+            "2024-01-04\n")
+        canonical = HEADER
+        canonical += term_row(2, "SEO Tips", "seo-tips", "category", 42)
+        canonical += term_row(3, "seo-tips", "seo-tips-2", "category", 12)
+        canonical += term_row(4, "seo tips", "seo-tips-3", "category", 8)
+        canonical += term_row(5, "SEO Tip", "seo-tip", "category", 3)
+        _, _, variant_summary = audit_terms(variant)
+        _, _, canonical_summary = audit_terms(canonical)
+        self.assertEqual(variant_summary["merge_groups"],
+                         canonical_summary["merge_groups"])
+        group = variant_summary["merge_groups"][0]
+        self.assertEqual(group["canonical_term_id"], 2)
+        self.assertEqual(group["combined_count"], 65)
+
+    def test_header_matching_ignores_case_and_whitespace(self):
+        """Header matching is case-insensitive after trimming."""
+        text = (
+            " TERM ID , term NAME , TERM SLUG , TaXoNoMy , COUNT ,"
+            " PARENT ID , PARENT SLUG , DESCRIPTION , CREATED DATE \n"
+            "7,Guides,guides,category,5,,,,2024-01-01\n")
+        terms, _, _ = audit_terms(text)
+        self.assertEqual(terms[0]["term_id"], 7)
+        self.assertEqual(terms[0]["name"], "Guides")
+        self.assertEqual(terms[0]["slug"], "guides")
+        self.assertEqual(terms[0]["taxonomy"], "category")
+        self.assertEqual(terms[0]["count"], 5)
+        self.assertEqual(terms[0]["created_date"], "2024-01-01")
+
 
 class TestSummary(unittest.TestCase):
     """Summary counts and tables."""

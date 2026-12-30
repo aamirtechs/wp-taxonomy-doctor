@@ -60,11 +60,17 @@ A CSV export with a header row, one row per term.
 Required columns: `term_id`, `name`, `slug`,
 `taxonomy`, `count` (posts assigned). Optional
 columns: `parent_id`, `parent_slug`,
-`description`, `created_date`. Extra columns
-are ignored, so a full terms export works as-is.
-A UTF-8 BOM header is handled, as are CRLF line
-endings and quoted commas inside descriptions.
-A blank count is treated as 0 with a
+`description`, `created_date`. The WP All Export
+header variants `Term ID`, `Term Name`, `Term Slug`,
+`Taxonomy`, `Count`, `Parent ID`, `Parent Slug`,
+`Description`, and `Created Date` are accepted too,
+so a raw export works without renaming the header
+row. Header matching is case-insensitive after
+trimming, and the canonical lowercase names keep
+working. Extra columns are ignored, so a full terms
+export works as-is. A UTF-8 BOM header is handled,
+as are CRLF line endings and quoted commas inside
+descriptions. A blank count is treated as 0 with a
 taxonomy.missing-count warning. A count that is
 not a whole number, or a negative count, is a
 usage error, exit code 2.
@@ -82,13 +88,13 @@ WordPress has no native term export, so the
 export comes from WP All Export or WP-CLI.
 
 With WP All Export, export Terms and pick these
-columns, then rename the header row to match
-the names this tool reads: Term ID to
-`term_id`, Name to `name`, Slug to `slug`,
-Taxonomy to `taxonomy`, Count to `count`,
-Parent to `parent_id`, Parent Slug to
-`parent_slug`, Description to `description`,
-and Date to `created_date`. Export each
+columns; the WP All Export headers are accepted
+as-is, so there is no need to rename the header row:
+Term ID maps to `term_id`, Term Name to `name`,
+Term Slug to `slug`, Taxonomy to `taxonomy`, Count
+to `count`, Parent ID to `parent_id`, Parent Slug to
+`parent_slug`, Description to `description`, and
+Created Date to `created_date`. Export each
 taxonomy you want audited into one file, or
 export them separately and audit each file.
 
@@ -684,9 +690,11 @@ whole number.
 * Only term_id, name, slug, taxonomy, and count are
   required. The other columns are optional, and the
   checks that need a missing column are skipped.
-  Header names must match exactly (lowercase,
-  underscores); WP All Export header variants are a
-  seeded good first issue.
+  Header names match case-insensitively after
+  trimming, and the WP All Export variants Term ID,
+  Term Name, Term Slug, Taxonomy, Count, Parent ID,
+  Parent Slug, Description, and Created Date are
+  accepted alongside the canonical lowercase names.
 * --as-of only appears in the report header; it
   changes no check. A date-only value means the
   export date it labels.
@@ -701,7 +709,7 @@ whole number.
 
 ## Tests
 
-96 tests, covering name normalization (the four SEO
+98 tests, covering name normalization (the four SEO
 variants collide, guides and guide-posts do not, ss
 endings are kept), every check, the boundary cases
 (a count of exactly 0 flags empty-term and exactly 1
@@ -727,7 +735,9 @@ and Uncategorized with a count of 0 is not flagged
 while a count of 5 is flagged), malformed rows, the
 sample files with their exact counts, the flag
 variations with their exact counts, the JSON output
-mirroring the text output, and the CLI exit codes.
+mirroring the text output, the WP All Export header
+variants matching the canonical headers, and the
+CLI exit codes.
 
 ```bash
 python3 -m unittest discover -s tests
