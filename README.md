@@ -134,6 +134,7 @@ export.
 | taxonomy.duplicate-slug | error | Same slug twice in one taxonomy, compared case-insensitively |
 | taxonomy.slug-collision | warning | Same slug in two different taxonomies |
 | taxonomy.near-duplicate | warning | Two or more terms in one taxonomy with the same normalized name, reported as a merge group |
+| taxonomy.fuzzy-near-duplicate | warning with `--fuzzy` | Distinct normalized names in one taxonomy are one or two edits apart. Review the pair for typos. |
 | taxonomy.category-tag-collision | warning | Same normalized name used as both a category and a tag |
 | taxonomy.empty-term | warning (error with --empty-error) | Term with a count of 0 |
 | taxonomy.single-post-term | info (warning with --strict) | Term with a count of exactly 1 |
@@ -528,6 +529,22 @@ python3 wp_taxonomy_doctor.py examples/sample.csv --as-of 2026-12-10 --no-merge-
 Findings: 26, errors: 11, warnings: 12, info: 3
 ```
 
+To look for possible typos such as `WordPress Tips`
+and `Wordpress Tipz`, run:
+
+```bash
+python3 wp_taxonomy_doctor.py examples/sample.csv --fuzzy
+```
+
+The sample keeps its 26 original findings and adds
+four warnings: Cycle A and Cycle B, plus the three
+pairs among Tri A, Tri B and Tri C. These are distinct
+terms, which is why fuzzy matching is off by default.
+The **Fuzzy suggestions** section lists the pairs for
+review, not as merge groups. With `--json`, each entry
+in `fuzzy_suggestions` includes the taxonomy, both
+term IDs and names, and the edit distance.
+
 ## Flags
 
 ```bash
@@ -551,6 +568,7 @@ python3 wp_taxonomy_doctor.py terms.csv [options]
 | `--require-descriptions` | off | Escalate missing category descriptions to warnings |
 | `--merge-suggest` | on | Print the merge groups table |
 | `--no-merge-suggest` | off | Hide the merge groups table |
+| `--fuzzy` | off | Suggest similar names separately from exact merge groups |
 
 Exit codes: 0 means the audit ran and, with `--check`,
 no error was found; 1 means `--check` found an error
@@ -572,9 +590,12 @@ whole number.
   "guide post"). The per-word plural strip can
   collide words that are not plurals, for example
   "news" normalizes to "new"; that is a known
-  limitation of the simple rule, and the
-  Levenshtein-based fuzzy check is a seeded good
-  first issue.
+  limitation of the simple rule.
+* `--fuzzy` compares distinct, nonempty normalized
+  names within each taxonomy. It counts up to two
+  character insertions, deletions or substitutions
+  (Levenshtein distance). Each exact group contributes
+  only its canonical term, even with `--no-merge-suggest`.
 * A duplicate slug is the same slug twice in one
   taxonomy, compared case-insensitively, so
   "seo-tips" and "SEO-Tips" in the same taxonomy
@@ -709,9 +730,10 @@ whole number.
 
 ## Tests
 
-98 tests, covering name normalization (the four SEO
+102 tests, covering name normalization (the four SEO
 variants collide, guides and guide-posts do not, ss
-endings are kept), every check, the boundary cases
+endings are kept), optional fuzzy suggestions, every
+check, the boundary cases
 (a count of exactly 0 flags empty-term and exactly 1
 flags single-post-term as info, a post with exactly
 10 tags passes and 11 fails, exactly 3 categories

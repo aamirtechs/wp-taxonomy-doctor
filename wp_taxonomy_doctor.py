@@ -73,9 +73,9 @@ the README and CHANGELOG:
   post"). The per-word plural strip can
   collide words that are not plurals, for
   example "news" normalizes to "new"; that is
-  a known limitation of the simple rule, and
-  the Levenshtein-based fuzzy check is a
-  seeded good first issue.
+  a known limitation of the simple rule.
+  --fuzzy also suggests distinct keys up to
+  two edits apart, never as merge groups.
 * A duplicate slug is the same slug twice in
   one taxonomy, compared case-insensitively,
   so "seo-tips" and "SEO-Tips" in the same
@@ -257,6 +257,7 @@ FIXES = {
     "taxonomy.duplicate-slug": "Keep one term per slug in each taxonomy and merge the rest into it.",
     "taxonomy.slug-collision": "Give the term a different slug in one taxonomy, or move the posts to one of them.",
     "taxonomy.near-duplicate": "Merge the group into the canonical term and delete the duplicates.",
+    "taxonomy.fuzzy-near-duplicate": "Review both names for a possible typo before merging anything.",
     "taxonomy.category-tag-collision": "Use the name as a category or a tag, not both, and merge the posts onto one.",
     "taxonomy.empty-term": "Delete the term, or assign it to posts that need it.",
     "taxonomy.single-post-term": "Check whether the term earns its place, or merge it into a broader term.",
@@ -860,6 +861,60 @@ def check_near_duplicate(groups):
     return findings
 
 
+def fuzzy_distance(left, right, i=0, j=0, remaining=2):
+    """Levenshtein distance capped at 3. Branch on at most two edits."""
+    gap = abs((len(left) - i) - (len(right) - j))
+    if gap > remaining:
+        return remaining + 1
+    while i < len(left) and j < len(right) and left[i] == right[j]:
+        i += 1
+        j += 1
+    if i == len(left) or j == len(right):
+        return gap
+    if not remaining:
+        return 1
+    return 1 + min(
+        fuzzy_distance(left, right, i + 1, j, remaining - 1),
+        fuzzy_distance(left, right, i, j + 1, remaining - 1),
+        fuzzy_distance(left, right, i + 1, j + 1, remaining - 1))
+
+
+def check_fuzzy_duplicates(terms, groups):
+    """Compare distinct keys once, using the exact groups' canonical terms."""
+    names = {}
+    for term in terms:
+        key = normalize_name(term["name"])
+        if key:
+            names.setdefault(term["taxonomy"], {}).setdefault(key, term)
+    for group in groups:
+        if group["key"]:
+            names[group["taxonomy"]][group["key"]] = group["canonical"]
+
+    findings, suggestions = [], []
+    for taxonomy, entries in names.items():
+        by_length = {}
+        for key, term in entries.items():
+            for size in range(len(key) - 2, len(key) + 3):
+                for other_key, other in by_length.get(size, ()):
+                    if other["term_id"] == term["term_id"]:
+                        continue
+                    distance = fuzzy_distance(other_key, key)
+                    if distance > 2:
+                        continue
+                    suggestions.append({
+                        "taxonomy": taxonomy,
+                        "term_ids": [other["term_id"], term["term_id"]],
+                        "names": [other["name"].strip(), term["name"].strip()],
+                        "distance": distance})
+                    findings.append(Finding(
+                        "%s and %s" % (term_label(other), term_label(term)),
+                        "taxonomy.fuzzy-near-duplicate", "warning",
+                        "normalized names in taxonomy %r have edit distance %d"
+                        % (taxonomy, distance)))
+            by_length.setdefault(len(key), []).append((key, term))
+    return findings, suggestions
+
+
 def check_category_tag_collision(terms):
     """Flag the same normalized name as both a category and a tag.
 
@@ -1364,6 +1419,15 @@ def render_text(terms, findings, summary, as_of, filename,
                     item["count"])
                 for item in group["duplicates"]))
         lines.append("")
+    if summary.get("fuzzy_suggestions"):
+        lines.append("Fuzzy suggestions:")
+        for pair in summary["fuzzy_suggestions"]:
+            left, right = pair["term_ids"]
+            first, second = pair["names"]
+            lines.append("%s: %d %s and %d %s (distance %d)"
+                         % (pair["taxonomy"], left, first, right, second,
+                            pair["distance"]))
+        lines.append("")
     if summary["empty_terms"]:
         lines.append("Empty terms:")
         lines.append("%-8s %-28s %-20s %-16s"
@@ -1485,6 +1549,9 @@ def build_parser():
                         action="store_true",
                         help="escalate missing category "
                         "descriptions to warnings")
+    parser.add_argument("--fuzzy", action="store_true",
+                        help="suggest names up to two edits apart "
+                        "within each taxonomy")
     parser.add_argument("--merge-suggest", action="store_true",
                         default=True,
                         help="print the merge groups table "
@@ -1556,8 +1623,13 @@ def main(argv=None):
         empty_error=args.empty_error,
         require_descriptions=args.require_descriptions)
     findings.extend(audit_findings)
+    if args.fuzzy:
+        fuzzy_findings, suggestions = check_fuzzy_duplicates(terms, groups)
+        findings.extend(fuzzy_findings)
     summary = summarize(terms, findings, rows_read, groups, cycles,
                         posts, post_problems)
+    if args.fuzzy:
+        summary["fuzzy_suggestions"] = suggestions
     if not merge_suggest:
         summary["merge_groups"] = []
     if args.json:
