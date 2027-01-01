@@ -56,6 +56,7 @@ footer a{color:var(--navy)}
 <div><label class="check"><input type="checkbox" id="opt-empty-error"> Empty terms are errors <span class="hint">(--empty-error)</span></label></div>
 <div><label class="check"><input type="checkbox" id="opt-require-descriptions"> Require descriptions <span class="hint">(--require-descriptions)</span></label></div>
 <div><label class="check"><input type="checkbox" id="opt-no-merge-suggest"> Hide merge groups <span class="hint">(--no-merge-suggest)</span></label></div>
+<div><label class="check"><input type="checkbox" id="opt-fuzzy"> Fuzzy suggestions <span class="hint">(--fuzzy)</span></label></div>
 </div>
 <div class="row"><button class="gold" id="run" type="button">Run check</button><button class="alt" id="sample" type="button">Load sample</button><button class="alt" id="download" type="button">Download report</button></div>
 <label for="out">Report</label>
@@ -353,6 +354,7 @@ var FIXES = {
   "taxonomy.duplicate-slug": "Keep one term per slug in each taxonomy and merge the rest into it.",
   "taxonomy.slug-collision": "Give the term a different slug in one taxonomy, or move the posts to one of them.",
   "taxonomy.near-duplicate": "Merge the group into the canonical term and delete the duplicates.",
+  "taxonomy.fuzzy-near-duplicate": "Review both names for a possible typo before merging anything.",
   "taxonomy.category-tag-collision": "Use the name as a category or a tag, not both, and merge the posts onto one.",
   "taxonomy.empty-term": "Delete the term, or assign it to posts that need it.",
   "taxonomy.single-post-term": "Check whether the term earns its place, or merge it into a broader term.",
@@ -728,6 +730,58 @@ function checkNearDuplicate(groups) {
       " in taxonomy " + pyRepr(group.taxonomy) + ", so merge them into " +
       termLabel(canonical) + " and delete the rest");
   });
+}
+// Compare code points like Python. Only branch on the first two edits.
+function fuzzyDistance(left, right, i, j, remaining) {
+  var gap = Math.abs((left.length - i) - (right.length - j));
+  if (gap > remaining) return remaining + 1;
+  while (i < left.length && j < right.length && left[i] === right[j]) {
+    i++;
+    j++;
+  }
+  if (i === left.length || j === right.length) return gap;
+  if (!remaining) return 1;
+  return 1 + Math.min(
+    fuzzyDistance(left, right, i + 1, j, remaining - 1),
+    fuzzyDistance(left, right, i, j + 1, remaining - 1),
+    fuzzyDistance(left, right, i + 1, j + 1, remaining - 1));
+}
+function checkFuzzyDuplicates(terms, groups) {
+  var names = new Map(), findings = [], suggestions = [];
+  terms.forEach(function (term) {
+    var key = normalizeName(term.name);
+    if (!key) return;
+    if (!names.has(term.taxonomy)) names.set(term.taxonomy, new Map());
+    var entries = names.get(term.taxonomy);
+    if (!entries.has(key)) entries.set(key, term);
+  });
+  groups.forEach(function (group) {
+    if (group.key) names.get(group.taxonomy).set(group.key, group.canonical);
+  });
+  names.forEach(function (entries, taxonomy) {
+    var byLength = new Map();
+    entries.forEach(function (term, name) {
+      var key = Array.from(name);
+      for (var size = key.length - 2; size <= key.length + 2; size++) {
+        (byLength.get(size) || []).forEach(function (entry) {
+          var other = entry.term;
+          if (other.term_id === term.term_id) return;
+          var distance = fuzzyDistance(entry.key, key, 0, 0, 2);
+          if (distance > 2) return;
+          suggestions.push({taxonomy: taxonomy,
+            term_ids: [other.term_id, term.term_id],
+            names: [pyStrip(other.name), pyStrip(term.name)], distance: distance});
+          findings.push(Finding(termLabel(other) + " and " + termLabel(term),
+            "taxonomy.fuzzy-near-duplicate", "warning",
+            "normalized names in taxonomy " + pyRepr(taxonomy) +
+            " have edit distance " + distance));
+        });
+      }
+      if (!byLength.has(key.length)) byLength.set(key.length, []);
+      byLength.get(key.length).push({key: key, term: term});
+    });
+  });
+  return {findings: findings, suggestions: suggestions};
 }
 function checkCategoryTagCollision(terms) {
   var findings = [], byKey = new Map();
@@ -1131,6 +1185,15 @@ function renderText(findings, summary, asOf, filename, taxonomyFilter, postsSkip
     });
     lines.push("");
   }
+  if (summary.fuzzy_suggestions && summary.fuzzy_suggestions.length) {
+    lines.push("Fuzzy suggestions:");
+    summary.fuzzy_suggestions.forEach(function (pair) {
+      lines.push(pair.taxonomy + ": " + pair.term_ids[0] + " " + pair.names[0] +
+        " and " + pair.term_ids[1] + " " + pair.names[1] +
+        " (distance " + pair.distance + ")");
+    });
+    lines.push("");
+  }
   if (summary.empty_terms.length) {
     lines.push("Empty terms:");
     lines.push(padRightCp("term_id", 8) + " " + padRightCp("name", 28) + " " +
@@ -1206,6 +1269,7 @@ function renderJson(summary, asOf, filename, taxonomyFilter, postsSkipped) {
     findings_detail: summary.findings_detail,
     per_rule: summary.per_rule
   };
+  if (summary.fuzzy_suggestions) report.fuzzy_suggestions = summary.fuzzy_suggestions;
   return pyJson(report, 0) + "\n";
 }
 function parseIntArgOption(v, defValue, flagName, positive) {
@@ -1265,8 +1329,13 @@ window.runTool = function (csvText, options) {
     var cycles = findCycles(termsById);
     var auditResult = audit(terms, posts, groups, cycles, termsById, opts);
     findings = findings.concat(auditResult.findings);
+    if (options.fuzzy) {
+      var fuzzy = checkFuzzyDuplicates(terms, groups);
+      findings = findings.concat(fuzzy.findings);
+    }
     var summary = summarize(terms, findings, parsed.rowsRead, groups, cycles,
       posts, auditResult.postProblems);
+    if (options.fuzzy) summary.fuzzy_suggestions = fuzzy.suggestions;
     if (options.noMergeSuggest) summary.merge_groups = [];
     if (options.json) return renderJson(summary, asOf, filename, opts.taxonomy, postsSkipped);
     return renderText(findings, summary, asOf, filename, opts.taxonomy, postsSkipped);
@@ -1359,6 +1428,7 @@ function runNow() {
     strict: el("opt-strict").checked,
     emptyError: el("opt-empty-error").checked,
     requireDescriptions: el("opt-require-descriptions").checked,
+    fuzzy: el("opt-fuzzy").checked,
     noMergeSuggest: el("opt-no-merge-suggest").checked
   };
   try {
@@ -1381,6 +1451,7 @@ function loadSample() {
   el("opt-strict").checked = false;
   el("opt-empty-error").checked = false;
   el("opt-require-descriptions").checked = false;
+  el("opt-fuzzy").checked = false;
   el("opt-no-merge-suggest").checked = false;
 }
 document.getElementById("sample").addEventListener("click", function () {

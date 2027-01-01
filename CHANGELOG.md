@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+* Add `--fuzzy` to the CLI and browser demo. The
+  `taxonomy.fuzzy-near-duplicate` warning flags
+  distinct normalized names one or two edits apart
+  in the same taxonomy. Suggestions appear separately
+  in the text report and in `fuzzy_suggestions` in
+  JSON, without changing the exact merge groups.
 * Accept the WP All Export term header variants
   `Term ID`, `Term Name`, `Term Slug`, `Taxonomy`,
   `Count`, `Parent ID`, `Parent Slug`, `Description`,

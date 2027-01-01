@@ -252,6 +252,73 @@ class TestNearDuplicate(unittest.TestCase):
             0)
 
 
+class TestFuzzySuggestions(unittest.TestCase):
+    """Opt-in suggestions for distinct normalized names."""
+
+    def test_typo_is_a_warning_only_with_fuzzy(self):
+        text = HEADER
+        text += term_row(1, "WordPress Tips", "tips", "post_tag", 4)
+        text += term_row(2, "Wordpress Tipz", "tipz", "post_tag", 2)
+        files = {"terms.csv": text}
+        args = ["terms.csv", "--check", "--strict", "--json"]
+        code, output = run_cli(args, files)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(output)["findings"], 0)
+        self.assertNotIn("fuzzy_suggestions", json.loads(output))
+
+        code, output = run_cli(args + ["--fuzzy"], files)
+        self.assertEqual(code, 1)
+        report = json.loads(output)
+        self.assertEqual(report["warnings"], 1)
+        self.assertEqual(report["per_rule"], {"taxonomy.fuzzy-near-duplicate": 1})
+        self.assertEqual(report["merge_groups"], [])
+        self.assertEqual(report["fuzzy_suggestions"], [{
+            "taxonomy": "post_tag", "term_ids": [1, 2],
+            "names": ["WordPress Tips", "Wordpress Tipz"], "distance": 1}])
+
+    def test_sample_preserves_exact_findings_and_adds_four_pairs(self):
+        path = os.path.join(EXAMPLES, "sample.csv")
+        _, output = run_cli([path, "--json"], {})
+        original = json.loads(output)
+        _, output = run_cli([path, "--json", "--fuzzy"], {})
+        report = json.loads(output)
+        self.assertEqual(report["findings_detail"][:26],
+                         original["findings_detail"])
+        self.assertEqual(report["merge_groups"], original["merge_groups"])
+        self.assertEqual(report["findings"], 30)
+        self.assertEqual(report["per_rule"]["taxonomy.fuzzy-near-duplicate"], 4)
+        self.assertEqual([p["term_ids"] for p in report["fuzzy_suggestions"]],
+                         [[17, 18], [19, 20], [19, 21], [20, 21]])
+        _, output = run_cli([path, "--fuzzy", "--no-merge-suggest"], {})
+        self.assertNotIn("Merge groups:", output)
+        self.assertIn("Fuzzy suggestions:", output)
+        self.assertIn("Cycle A", output)
+        self.assertIn("Cycle B", output)
+
+    def test_compare_each_key_once_within_its_taxonomy(self):
+        text = HEADER
+        text += term_row(1, "Guide", "guide", "category", 4)
+        text += term_row(2, "Guides", "guides", "category", 8)
+        text += term_row(3, "Glide", "glide", "category", 9)
+        text += term_row(4, "Glider", "glider", "post_tag", 3)
+        args = ["terms.csv", "--json", "--fuzzy"]
+        _, output = run_cli(args, {"terms.csv": text})
+        report = json.loads(output)
+        self.assertEqual(report["merge_groups"][0]["canonical_term_id"], 2)
+        self.assertEqual([p["term_ids"] for p in report["fuzzy_suggestions"]],
+                         [[2, 3]])
+        _, output = run_cli(args + ["--taxonomy", "post_tag"],
+                            {"terms.csv": text})
+        self.assertEqual(json.loads(output)["fuzzy_suggestions"], [])
+
+    def test_two_edits_but_not_three(self):
+        for name in ("abcde", "axd", "a"):
+            with self.subTest(name=name):
+                self.assertEqual(doctor.fuzzy_distance("abc", name), 2)
+        self.assertGreater(doctor.fuzzy_distance("abc", "xyz"), 2)
+        self.assertGreater(doctor.fuzzy_distance("abc", "abcdef"), 2)
+
+
 class TestCategoryTagCollision(unittest.TestCase):
     """Category-tag collisions."""
 
